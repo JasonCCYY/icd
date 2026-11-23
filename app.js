@@ -738,6 +738,8 @@ let soapLastVal = '';
 function getDefaultSoapSheet() {
   const now  = new Date();
   const day  = now.getDay();                         // 0=Sun 1=Mon … 5=Fri 6=Sat
+  if (day === 6) return 'SOAP中正';
+
   const mins = now.getHours() * 60 + now.getMinutes();
   // Mon(1) & Fri(5): 08:20–12:00
   if ((day === 1 || day === 5) && mins >= 500 && mins < 720) return 'SOAP門診';
