@@ -887,6 +887,11 @@ function loadSoapData(sheet) {
 
 // Render type buttons
 let injectionPending = false;
+let dismissInjectionMenu;
+
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('.soap-injection')) dismissInjectionMenu?.();
+}, true);
 
 async function sendInjection(name, category) {
   try {
@@ -915,6 +920,7 @@ function renderInjectionMenu(trigger, typeData, sheet) {
   const setOpen = open => {
     container.hidden = !open;
     trigger.setAttribute('aria-expanded', String(open));
+    dismissInjectionMenu = open ? () => setOpen(false) : undefined;
     if (open) {
       container.style.left = '0px';
       const overflow = container.getBoundingClientRect().right - document.documentElement.clientWidth + 8;
@@ -923,10 +929,12 @@ function renderInjectionMenu(trigger, typeData, sheet) {
   };
   setOpen(false);
   wrapper.addEventListener('pointerenter', e => {
-    if (e.pointerType === 'mouse') setOpen(true);
+    if (e.pointerType === 'mouse' && !trigger.disabled) setOpen(true);
   });
   wrapper.addEventListener('pointerleave', e => {
-    if (e.pointerType === 'mouse' && !container.contains(document.activeElement)) setOpen(false);
+    if (e.pointerType !== 'mouse' || container.hidden) return;
+    if (container.contains(document.activeElement)) trigger.focus();
+    setOpen(false);
   });
   trigger.addEventListener('click', e => {
     setOpen(e.pointerType === 'mouse' && matchMedia('(any-hover: hover)').matches ? true : container.hidden);
@@ -977,6 +985,7 @@ function renderInjectionMenu(trigger, typeData, sheet) {
 }
 
 async function renderSoapTypes(sheet) {
+  dismissInjectionMenu?.();
   soapTypeBtns.innerHTML = '<span style="color:#aaa;font-size:.85rem">載入中…</span>';
   soapPicker.hidden = true;
   const data = await loadSoapData(sheet);
