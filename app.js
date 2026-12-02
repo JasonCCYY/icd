@@ -828,7 +828,7 @@ function soapLines() {
     const dateM = firstLine.match(/^\d{7}\s*(.*)/);
     parse.S = dateM ? dateM[1].trim() : firstLine.trim();
   } else {
-    const m = text.match(/^S:(.*)$/m);
+    const m = text.match(/^(?:CC|S):(.*)$/m);
     parse.S = m ? m[1].trim() : '';
   }
   for (const key of ['PE','P']) {
@@ -842,9 +842,9 @@ function soapLines() {
 
 function buildSoapText(lines) {
   const sLine = soapIs中正()
-    ? (lines.S ? `${todayStr()} ${lines.S}` : `${todayStr()} `)
-    : `S: ${lines.S||''}`;
-  return `${sLine}\nPE: ${lines.PE||''}\n${soapXrLabel}: ${lines.XR||''}\nP: ${lines.P||''}`;
+    ? `${todayStr()} ${lines.S || ''}`
+    : `CC: ${lines.S || ''}`;
+  return normalizeSoapWordSpacing(`${sLine}\nPE: ${lines.PE||''}\n${soapXrLabel}: ${lines.XR||''}\nP: ${lines.P||''}`);
 }
 
 function soapDefaultText(type) {
@@ -852,12 +852,16 @@ function soapDefaultText(type) {
     const d = { 'Trauma': `${todayStr()} pain after` };
     return `${d[type] || `${todayStr()} `}\nPE: \n${soapXrLabel}: \nP: `;
   }
-  const d = { 'Trauma': `S: pain after` };
-  return `${d[type] || 'S: '}\nPE: \n${soapXrLabel}: \nP: `;
+  const d = { 'Trauma': 'CC: pain after' };
+  return `${d[type] || 'CC: '}\nPE: \n${soapXrLabel}: \nP: `;
+}
+
+function normalizeSoapWordSpacing(text) {
+  return text.replace(/([\p{L}\p{N}])[^\S\r\n\u2028\u2029]+(?=[\p{L}\p{N}])/gu, '$1 ');
 }
 
 function filterSoapText(text) {
-  return text.split('\n')
+  return normalizeSoapWordSpacing(text).split('\n')
     .filter(line => {
       const labelM = line.match(/^[A-Z]+:\s*(.*)$/);
       if (labelM) return labelM[1].trim() !== '';
