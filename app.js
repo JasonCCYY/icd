@@ -886,15 +886,9 @@ function loadSoapData(sheet) {
 }
 
 // Render type buttons
-const soapEditorArea = document.getElementById('soap-editor-area');
+let injectionPending = false;
 
-function setInjectionMode(on) {
-  soapEditorArea.hidden = on;
-  soapPicker.classList.toggle('injection-mode', on);
-}
-
-async function sendInjection(name) {
-  const category = soapIs中正() ? 'mat' : 'clinic';
+async function sendInjection(name, category) {
   try {
     const resp = await fetch(OPS_SCRIPT_URL, {
       method: 'POST',
@@ -908,28 +902,63 @@ async function sendInjection(name) {
   }
 }
 
-function renderInjectionPicker(typeData) {
-  soapPicker.hidden = false;
-  ['soap-pe-chips', 'soap-xr-chips', 'soap-p-chips', 'soap-dx-chips'].forEach(id => {
-    const c = document.getElementById(id);
-    if (c) { c.innerHTML = ''; c.closest('.soap-chip-section').hidden = true; }
+function renderInjectionMenu(trigger, typeData, sheet) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'soap-injection';
+  const container = document.createElement('div');
+  container.className = 'soap-injection-options';
+  container.id = 'soap-injection-options';
+  wrapper.append(trigger, container);
+  trigger.setAttribute('aria-controls', container.id);
+  const category = sheet === 'SOAP中正' ? 'mat' : 'clinic';
+
+  const setOpen = open => {
+    container.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      container.style.left = '0px';
+      const overflow = container.getBoundingClientRect().right - document.documentElement.clientWidth + 8;
+      if (overflow > 0) container.style.left = `-${overflow}px`;
+    }
+  };
+  setOpen(false);
+  wrapper.addEventListener('pointerenter', e => {
+    if (e.pointerType === 'mouse') setOpen(true);
   });
-  const container = document.getElementById('soap-s-chips');
-  container.innerHTML = '';
-  container.closest('.soap-chip-section').hidden = false;
+  wrapper.addEventListener('pointerleave', e => {
+    if (e.pointerType === 'mouse' && !container.contains(document.activeElement)) setOpen(false);
+  });
+  trigger.addEventListener('click', e => {
+    setOpen(e.pointerType === 'mouse' && matchMedia('(any-hover: hover)').matches ? true : container.hidden);
+  });
+  wrapper.addEventListener('focusout', e => {
+    if (!wrapper.contains(e.relatedTarget)) setOpen(false);
+  });
+  wrapper.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || container.hidden) return;
+    trigger.focus();
+    setOpen(false);
+  });
   (typeData.S || []).forEach(item => {
     if (item.trim() === '---') return;
     const chip = document.createElement('button');
     chip.className = 'soap-chip';
     chip.textContent = item;
     const run = async times => {
-      if (chip.disabled) return;
-      if (!(await appConfirm(times > 1 ? `確認新增 X${times}？` : '確認新增？'))) return;
+      if (injectionPending || !wrapper.isConnected || sheet !== soapSheet) return;
+      injectionPending = true;
+      trigger.focus();
+      setOpen(false);
       chip.disabled = true;
-      let ok = true;
-      for (let i = 0; i < times; i++) ok = (await sendInjection(item)) && ok;
-      chip.disabled = false;
-      showToast(ok ? '已完成' : '失敗');
+      try {
+        if (!(await appConfirm(times > 1 ? `確認新增 X${times}？` : '確認新增？'))) return;
+        let ok = true;
+        for (let i = 0; i < times; i++) ok = (await sendInjection(item, category)) && ok;
+        showToast(ok ? '已完成' : '失敗');
+      } finally {
+        injectionPending = false;
+        chip.disabled = false;
+      }
     };
     let timer = null;
     chip.addEventListener('click', () => {
@@ -939,17 +968,19 @@ function renderInjectionPicker(typeData) {
     chip.addEventListener('dblclick', e => {
       e.stopPropagation();
       if (timer) { clearTimeout(timer); timer = null; }
-      run(2);
+      return run(2);
     });
     container.appendChild(chip);
   });
+  trigger.disabled = !container.children.length;
+  soapTypeBtns.appendChild(wrapper);
 }
 
 async function renderSoapTypes(sheet) {
   soapTypeBtns.innerHTML = '<span style="color:#aaa;font-size:.85rem">載入中…</span>';
   soapPicker.hidden = true;
-  setInjectionMode(false);
   const data = await loadSoapData(sheet);
+  if (sheet !== soapSheet) return;
   soapTypeBtns.innerHTML = '';
   if (!data) {
     soapTypeBtns.innerHTML = '<span style="color:#d93025;font-size:.85rem">載入失敗</span>';
@@ -961,13 +992,14 @@ async function renderSoapTypes(sheet) {
     const btn = document.createElement('button');
     btn.className = 'soap-type-chip';
     btn.textContent = type;
+    const typeData = data[type];
+    if (type === '針劑') {
+      renderInjectionMenu(btn, typeData, sheet);
+      return;
+    }
     btn.addEventListener('click', () => {
       document.querySelectorAll('.soap-type-chip').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      const typeData = data[type];
-      const injection = type === '針劑';
-      setInjectionMode(injection);
-      if (injection) { renderInjectionPicker(typeData); return; }
       soapXrLabel = (typeData.XR || []).some(v => v.startsWith('A:')) ? 'A' : 'XR';
       renderSoapPicker(typeData, type === 'X光');
       const isSingle = ['S','PE','XR','P','dx'].every(k => (typeData[k]||[]).length <= 1);
