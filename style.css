@@ -573,6 +573,20 @@ body {
 }
 .soap-injection-options:not([hidden]) { display: grid; gap: 4px; }
 .soap-injection-options .soap-chip { text-align: left; }
+@media (any-hover: hover) {
+  .soap-injection-options .soap-chip:not(:disabled):hover {
+    background: #e8f0fe;
+    color: #174ea6;
+  }
+}
+.soap-injection-options .soap-chip:focus-visible {
+  background: #e8f0fe;
+  color: #174ea6;
+}
+.soap-injection > .soap-type-chip {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
 .soap-injection .soap-type-chip[aria-expanded="true"] {
   border-color: var(--primary);
 }

@@ -907,13 +907,12 @@ async function sendInjection(name, category) {
   }
 }
 
-function createSoapMenu(trigger, index, primaryButton) {
+function createSoapMenu(trigger, index, opensOnClick = true) {
   const wrapper = document.createElement('div');
   wrapper.className = 'soap-injection';
   const container = document.createElement('div');
   container.className = 'soap-injection-options';
   container.id = `soap-options-${index}`;
-  if (primaryButton) wrapper.appendChild(primaryButton);
   wrapper.append(trigger, container);
   trigger.setAttribute('aria-controls', container.id);
   const setOpen = open => {
@@ -939,8 +938,51 @@ function createSoapMenu(trigger, index, primaryButton) {
     if (container.contains(document.activeElement)) trigger.focus();
     setOpen(false);
   });
-  trigger.addEventListener('click', e => {
-    setOpen(e.pointerType === 'mouse' ? true : container.hidden);
+  if (opensOnClick) {
+    trigger.addEventListener('click', e => {
+      setOpen(e.pointerType === 'mouse' ? true : container.hidden);
+    });
+  } else {
+    let press;
+    let longPressed = false;
+    const cancelPress = () => {
+      if (!press) return;
+      clearTimeout(press.timer);
+      press = undefined;
+    };
+    trigger.addEventListener('pointerdown', e => {
+      if (!e.isPrimary) return;
+      cancelPress();
+      longPressed = false;
+      if (e.pointerType !== 'touch') return;
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+        longPressed = trigger.isConnected;
+        if (longPressed) setOpen(true);
+      }, 500) };
+    });
+    trigger.addEventListener('pointermove', e => {
+      if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress();
+    });
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      trigger.addEventListener(event, e => {
+        if (press?.id === e.pointerId) cancelPress();
+      });
+    }
+    trigger.addEventListener('contextmenu', e => {
+      if (press || longPressed || e.pointerType === 'touch') e.preventDefault();
+    });
+    trigger.addEventListener('click', e => {
+      if (!longPressed || e.detail === 0) return;
+      longPressed = false;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+  }
+  trigger.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' || e.altKey || !container.firstElementChild) return;
+    e.preventDefault();
+    setOpen(true);
+    container.firstElementChild.focus();
   });
   wrapper.addEventListener('focusout', e => {
     if (!wrapper.contains(e.relatedTarget)) setOpen(false);
@@ -1056,11 +1098,7 @@ async function renderSoapTypes(sheet) {
     };
     const options = menus.get(type.toLowerCase());
     if (options) {
-      const arrow = document.createElement('button');
-      arrow.className = 'soap-type-chip';
-      arrow.textContent = '▾';
-      arrow.setAttribute('aria-label', `${type} 選單`);
-      const { container, close } = createSoapMenu(arrow, index, btn);
+      const { container, close } = createSoapMenu(btn, index, false);
       btn.addEventListener('click', () => {
         close();
         selectOriginal();
@@ -1070,7 +1108,7 @@ async function renderSoapTypes(sheet) {
         option.className = 'soap-chip';
         option.textContent = label;
         option.addEventListener('click', () => {
-          arrow.focus();
+          btn.focus();
           close();
           const chips = isSingle ? template : typeData;
           const isSide = /^(Left|Right)$/i.test(label);
