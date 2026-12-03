@@ -779,7 +779,7 @@ function soapDxChipLabel(text) {
   const isTrauma = /^Trauma$/i.test(type);
   const labels = [...text.matchAll(/\[([^\]]*)\]|[（(]([^）)]*)[）)]/g)]
     .map(([, square, round]) => (square ?? (isTrauma ? round : '')).trim())
-    .filter(label => /\p{Script=Han}/u.test(label));
+    .filter(Boolean);
   return labels.join(' / ') || (isTrauma ? '診斷碼' : text);
 }
 

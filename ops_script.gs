@@ -220,8 +220,8 @@ function readSheet_(sheetName) {
     const key = COL_KEY[h];
     if (!key) return;
     if (!colGroups[key]) colGroups[key] = [[]];
-    // New group when the previous column had a different header
-    else if (header[i - 1] !== h) colGroups[key].push([]);
+    // Keep each diagnosis column separate so its rows are read before the next column.
+    else if (key === 'dx' || header[i - 1] !== h) colGroups[key].push([]);
     colGroups[key][colGroups[key].length - 1].push(i);
   });
 
@@ -254,6 +254,10 @@ function readSheet_(sheetName) {
   Object.entries(raw).forEach(([type, sections]) => {
     grouped[type] = {};
     Object.entries(sections).forEach(([key, groups]) => {
+      if (key === 'dx') {
+        grouped[type][key] = dedup(groups.flat());
+        return;
+      }
       const flat = [];
       groups.forEach((g, i) => {
         const d = dedup(g);
