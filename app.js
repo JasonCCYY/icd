@@ -776,11 +776,11 @@ function convertDxCode(text, side) {
 
 function soapDxChipLabel(text) {
   const type = document.querySelector('.soap-type-chip.active')?.textContent || '';
-  if (!/^Trauma$/i.test(type)) return text;
-  const labels = [...text.matchAll(/[（(]([^）)]*)[）)]/g)]
-    .map(match => match[1].trim())
+  const isTrauma = /^Trauma$/i.test(type);
+  const labels = [...text.matchAll(/\[([^\]]*)\]|[（(]([^）)]*)[）)]/g)]
+    .map(([, square, round]) => (square ?? (isTrauma ? round : '')).trim())
     .filter(label => /\p{Script=Han}/u.test(label));
-  return labels.join(' / ') || '診斷碼';
+  return labels.join(' / ') || (isTrauma ? '診斷碼' : text);
 }
 
 function applyDxSide(forceSide) {
