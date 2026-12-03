@@ -774,6 +774,15 @@ function convertDxCode(text, side) {
   return text;
 }
 
+function soapDxChipLabel(text) {
+  const type = document.querySelector('.soap-type-chip.active')?.textContent || '';
+  if (!/^Trauma$/i.test(type)) return text;
+  const labels = [...text.matchAll(/[（(]([^）)]*)[）)]/g)]
+    .map(match => match[1].trim())
+    .filter(label => /\p{Script=Han}/u.test(label));
+  return labels.join(' / ') || '診斷碼';
+}
+
 function applyDxSide(forceSide) {
   if (!isSideType()) return;
   const side = forceSide !== undefined ? forceSide : detectSide(soapLines().S);
@@ -783,7 +792,7 @@ function applyDxSide(forceSide) {
   document.querySelectorAll('#soap-dx-chips .soap-chip').forEach(chip => {
     const orig = chip.dataset.origText;
     if (!orig) return;
-    chip.textContent = convertDxCode(orig, side);
+    chip.textContent = soapDxChipLabel(convertDxCode(orig, side));
   });
   // Update dx lines already in textarea
   const tv = soapTextarea.value;
@@ -1152,7 +1161,7 @@ function renderSoapPicker(typeData, isXrType = false) {
       }
       const chip = document.createElement('button');
       chip.className = 'soap-chip';
-      chip.textContent = item;
+      chip.textContent = line === '__dx__' ? soapDxChipLabel(item) : item;
       if (item.trim() === '---') { chip.dataset.sep = '1'; }
       if (line === '__dx__') chip.dataset.origText = item;
       addChipEvents(chip, () => {
