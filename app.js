@@ -1076,8 +1076,9 @@ async function renderSoapTypes(sheet) {
   const menus = new Map();
   for (const [key, template] of Object.entries(menuData || {})) {
     const match = key.match(/^([^|]+)\|([^|]+)\|(.+)$/);
-    if (!match || `SOAP${match[1]}` !== sheet) continue;
-    const [, , name, label] = match;
+    if (!match) continue;
+    const [, site, name, label] = match;
+    if (site.toLowerCase() !== 'all' && `SOAP${site}` !== sheet) continue;
     const type = name.toLowerCase();
     if (!['S', 'PE', 'XR', 'P', 'dx'].some(field => template[field]?.length)) continue;
     if (!menus.has(type)) menus.set(type, []);
