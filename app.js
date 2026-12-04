@@ -1058,6 +1058,17 @@ function copySoapTemplate(template) {
   soapRestoreBtn.disabled = false;
 }
 
+function copySoapXrayOption(template) {
+  const sentence = (template.S?.[0] || template.XR?.[0] || '')
+    .replace(/^\s*(?:CC|S|XR|A)\s*[:：]\s*/i, '')
+    .trim();
+  if (!sentence) return;
+  navigator.clipboard.writeText(normalizeSoapWordSpacing(sentence)).then(
+    () => showToast('已複製！'),
+    () => showToast('複製失敗')
+  );
+}
+
 async function renderSoapTypes(sheet) {
   dismissInjectionMenu?.();
   soapTypeBtns.innerHTML = '<span style="color:#aaa;font-size:.85rem">載入中…</span>';
@@ -1120,6 +1131,10 @@ async function renderSoapTypes(sheet) {
         option.addEventListener('click', () => {
           btn.focus();
           close();
+          if (type === 'X光') {
+            copySoapXrayOption(template);
+            return;
+          }
           const chips = isSingle ? template : typeData;
           const isSide = /^(Left|Right)$/i.test(label);
           activate(template, isSide ? { ...chips, dx: template.dx } : chips);
