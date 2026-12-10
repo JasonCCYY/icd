@@ -339,7 +339,6 @@
       sessionStorage.setItem('icd_edu_opened', '1');
       window.open('edu.html', '_blank');
     }
-    setTimeout(() => { if (typeof prefetchAll === 'function') prefetchAll(); }, 300);
   }
   if (sessionStorage.getItem('icd_auth') === '1') {
     document.getElementById('lock-screen').remove();

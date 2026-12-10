@@ -148,9 +148,10 @@ async function lookupCodeInfo(code) {
   return null;
 }
 
-async function searchSheetResults(query, raw) {
+async function searchSheetResults(query, raw, onResults) {
   await loadDiagData();
   const matches = searchDiagSheet(raw, query).slice(0, 5);
+  if (matches.length) onResults(matches.map(r => ({ code: r.code, name: r.code, sheetName: r.name })));
   return Promise.all(matches.map(async r => {
     const info = await lookupCodeInfo(r.code);
     if (!info) return { code: r.code, name: r.code, sheetName: r.name };
@@ -265,6 +266,9 @@ function appConfirm(message) {
 let debounceTimer = null;
 
 function handleInput() {
+  clearTimeout(debounceTimer);
+  const seq = ++searchSeq;
+  abortController?.abort();
   const raw = searchInput.value;
   clearBtn.classList.toggle('visible', raw.length > 0);
 
@@ -275,7 +279,6 @@ function handleInput() {
     return;
   }
 
-  ensureZh();
   const formatted = maybeFormatCode(raw.trim());
   let query, hint;
   if (formatted !== raw.trim()) {
@@ -293,44 +296,50 @@ function handleInput() {
       window.open(`https://www.google.com/search?q=${encodeURIComponent(query + ' icd 10')}`, '_blank');
     });
   }
-  clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(() => doSearch(query, raw.trim()), 300);
+  debounceTimer = setTimeout(() => doSearch(query, raw.trim(), seq), 300);
 }
 
 let searchSeq = 0;
 
-async function doSearch(query, raw = query) {
-  const seq = ++searchSeq;
+async function doSearch(query, raw, seq) {
+  if (seq !== searchSeq) return;
   statusEl.innerHTML = '<span class="spinner"></span>搜索中…';
   resultsList.innerHTML = '';
-  try {
-    // NLM、Sheet（含代碼查詢）、中文字典同時進行
-    const [apiItems, sheetResults] = await Promise.all([
-      searchICD(query).catch(e => { if (e.name === 'AbortError') throw e; return null; }),
-      searchSheetResults(query, raw),
-      ensureZh(),
-    ]);
+  let apiItems = [];
+  let sheetResults = [];
+  let pending = 2;
+  const update = () => {
     if (seq !== searchSeq) return;
-
-    // NLM results, skip codes already shown from Sheet
-    const sheetCodes = new Set(sheetResults.map(r => r.code.replace(/\./g,'')));
-    const apiFiltered = (apiItems || []).filter(r => !sheetCodes.has(r.code.replace(/\./g,'')));
-
-    const all = [...sheetResults, ...apiFiltered];
+    const sheetCodes = new Set(sheetResults.map(r => r.code.replace(/\./g, '')));
+    const all = [...sheetResults, ...(apiItems || []).filter(r => !sheetCodes.has(r.code.replace(/\./g, '')))];
+    if (!all.length && pending) return;
     if (!all.length && apiItems === null) {
       statusEl.textContent = '網路錯誤，請稍後再試';
       return;
     }
     const notes = [];
     if (apiItems === null) notes.push('NLM 搜尋失敗');
-    if (!diagSheetData) notes.push('Sheet 診斷碼未載入');
+    if (!pending && !diagSheetData) notes.push('Sheet 診斷碼未載入');
     statusEl.textContent = (all.length ? `找到 ${all.length} 筆結果` : '') +
-      (notes.length ? `（${notes.join('、')}）` : '');
+      (notes.length ? `（${notes.join('、')}）` : '') +
+      (pending ? '，載入更多結果…' : '');
     renderResults(all);
-  } catch (e) {
-    if (e.name === 'AbortError' || seq !== searchSeq) return;
-    statusEl.textContent = '網路錯誤，請稍後再試';
-  }
+  };
+
+  const api = searchICD(query).then(items => { apiItems = items; }, () => { apiItems = null; });
+  const sheet = searchSheetResults(query, raw, items => {
+    sheetResults = items;
+    update();
+  }).then(items => { sheetResults = items; }, () => {});
+  const finish = () => {
+    pending--;
+    update();
+  };
+  const dictionary = ensureZh();
+  dictionary.then(() => {
+    if (zhMap && (apiItems?.length || sheetResults.length)) update();
+  });
+  await Promise.all([api.then(finish), sheet.then(finish)]);
 }
 
 // ─── Tab navigation ───────────────────────────────────────────────────────────
@@ -354,6 +363,8 @@ document.querySelectorAll('.tab').forEach(btn => {
     document.getElementById(`page-${btn.dataset.page}`).classList.add('active');
     document.getElementById('header-title').textContent = btn.dataset.title;
     updateHeaderForPage(btn.dataset.page);
+    if (btn.dataset.page === 'icd') loadDiagData();
+    if (btn.dataset.page === 'ops') loadOpsData();
   });
 });
 
@@ -361,10 +372,7 @@ searchInput.addEventListener('input', handleInput);
 
 clearBtn.addEventListener('click', () => {
   searchInput.value = '';
-  abbrHint.textContent = '';
-  statusEl.textContent = '';
-  resultsList.innerHTML = '';
-  clearBtn.classList.remove('visible');
+  handleInput();
   searchInput.focus();
 });
 
@@ -922,7 +930,11 @@ function createSoapMenu(trigger, index, opensOnClick = true) {
   const container = document.createElement('div');
   container.className = 'soap-injection-options';
   container.id = `soap-options-${index}`;
+  const wasFocused = document.activeElement === trigger;
+  if (trigger.parentNode === soapTypeBtns) soapTypeBtns.insertBefore(wrapper, trigger);
+  else soapTypeBtns.appendChild(wrapper);
   wrapper.append(trigger, container);
+  if (wasFocused) trigger.focus();
   trigger.setAttribute('aria-controls', container.id);
   const setOpen = open => {
     container.hidden = !open;
@@ -1001,7 +1013,6 @@ function createSoapMenu(trigger, index, opensOnClick = true) {
     trigger.focus();
     setOpen(false);
   });
-  soapTypeBtns.appendChild(wrapper);
   return { wrapper, container, close };
 }
 
@@ -1044,57 +1055,49 @@ function renderInjectionMenu(trigger, typeData, sheet, index) {
   trigger.disabled = !container.children.length;
 }
 
-function copySoapTemplate(template) {
+function copySoapTemplate(template, label) {
   const xrVal = (template.XR?.[0] || '').replace(/^A:\s*/, '');
   const lines = { S: template.S?.[0] || '', PE: template.PE?.[0] || '', XR: xrVal, P: template.P?.[0] || '' };
   let text = buildSoapText(lines);
   if (template.dx?.[0]) text += `\n${template.dx[0]}`;
   soapTextarea.value = text;
   navigator.clipboard.writeText(filterSoapText(text)).then(
-    () => showToast('已複製！'),
+    () => showToast(`已複製 ${label}`),
     () => showToast('複製失敗，可從文字框手動複製')
   );
   soapLastVal = text;
   soapRestoreBtn.disabled = false;
 }
 
-function copySoapXrayOption(template) {
+function copySoapXrayOption(template, label) {
   const sentence = (template.S?.[0] || template.XR?.[0] || '')
     .replace(/^\s*(?:CC|S|XR|A)\s*[:：]\s*/i, '')
     .trim();
   if (!sentence) return;
   navigator.clipboard.writeText(normalizeSoapWordSpacing(sentence)).then(
-    () => showToast('已複製！'),
+    () => showToast(`已複製 ${label}`),
     () => showToast('複製失敗')
   );
 }
 
+let soapRenderSeq = 0;
+
 async function renderSoapTypes(sheet) {
+  const seq = ++soapRenderSeq;
   dismissInjectionMenu?.();
   soapTypeBtns.innerHTML = '<span style="color:#aaa;font-size:.85rem">載入中…</span>';
   soapPicker.hidden = true;
-  const [data, menuData] = await Promise.all([
-    loadSoapData(sheet),
-    loadSheet('SOAP 選單', 'soap_menu', 0),
-  ]);
-  if (sheet !== soapSheet) return;
+  const dataRequest = loadSoapData(sheet);
+  const menuRequest = loadSheet('SOAP 選單', 'soap_menu', 0);
+  const data = await dataRequest;
+  if (seq !== soapRenderSeq || sheet !== soapSheet) return;
   soapTypeBtns.innerHTML = '';
   if (!data) {
     soapTypeBtns.innerHTML = '<span style="color:#d93025;font-size:.85rem">載入失敗</span>';
     return;
   }
   const lite = sessionStorage.getItem('icd_mode') === 'lite';
-  const menus = new Map();
-  for (const [key, template] of Object.entries(menuData || {})) {
-    const match = key.match(/^([^|]+)\|([^|]+)\|(.+)$/);
-    if (!match) continue;
-    const [, site, name, label] = match;
-    if (site.toLowerCase() !== 'all' && `SOAP${site}` !== sheet) continue;
-    const type = name.toLowerCase();
-    if (!['S', 'PE', 'XR', 'P', 'dx'].some(field => template[field]?.length)) continue;
-    if (!menus.has(type)) menus.set(type, []);
-    menus.get(type).push({ label, template });
-  }
+  const typeButtons = [];
   Object.keys(data).forEach((type, index) => {
     if (lite && type === '針劑') return;
     const btn = document.createElement('button');
@@ -1112,41 +1115,68 @@ async function renderSoapTypes(sheet) {
       soapXrLabel = (template.XR || []).some(v => v.startsWith('A:')) ? 'A' : 'XR';
       renderSoapPicker(chips, type === 'X光');
     };
-    const selectOriginal = () => {
+    const entry = { btn, type, typeData, isSingle, activate, index, close: null };
+    btn.addEventListener('click', () => {
+      entry.close?.();
       activate(typeData);
-      if (isSingle) copySoapTemplate(typeData);
+      if (isSingle) copySoapTemplate(typeData, type);
       else soapTextarea.value = soapDefaultText(type);
-    };
-    const options = menus.get(type.toLowerCase());
-    if (options) {
-      const { container, close } = createSoapMenu(btn, index, false);
-      btn.addEventListener('click', () => {
-        close();
-        selectOriginal();
-      });
-      options.forEach(({ label, template }) => {
-        const option = document.createElement('button');
-        option.className = 'soap-chip';
-        option.textContent = label;
-        option.addEventListener('click', () => {
-          btn.focus();
-          close();
-          if (type === 'X光') {
-            copySoapXrayOption(template);
-            return;
-          }
-          const chips = isSingle ? template : typeData;
-          const isSide = /^(Left|Right)$/i.test(label);
-          activate(template, isSide ? { ...chips, dx: template.dx } : chips);
-          copySoapTemplate(template);
-        });
-        container.appendChild(option);
-      });
-      return;
-    }
-    btn.addEventListener('click', selectOriginal);
+    });
+    typeButtons.push(entry);
     soapTypeBtns.appendChild(btn);
   });
+
+  const menuData = await menuRequest;
+  if (seq !== soapRenderSeq || sheet !== soapSheet) return;
+  const menus = new Map();
+  for (const [key, template] of Object.entries(menuData || {})) {
+    const match = key.match(/^([^|]+)\|([^|]+)\|(.+)$/);
+    if (!match) continue;
+    const [, site, name, label] = match;
+    if (site.toLowerCase() !== 'all' && `SOAP${site}` !== sheet) continue;
+    const type = name.toLowerCase();
+    if (!['S', 'PE', 'XR', 'P', 'dx'].some(field => template[field]?.length)) continue;
+    if (!menus.has(type)) menus.set(type, []);
+    menus.get(type).push({ label, template });
+  }
+  for (const entry of typeButtons) {
+    const { btn, type, typeData, isSingle, activate, index } = entry;
+    const options = menus.get(type.toLowerCase());
+    if (!options) continue;
+    const { container, close } = createSoapMenu(btn, index, false);
+    entry.close = close;
+    options.forEach(({ label, template }) => {
+      const option = document.createElement('button');
+      option.className = 'soap-chip';
+      option.textContent = label;
+      option.addEventListener('click', () => {
+        btn.focus();
+        close();
+        const copyLabel = `${type} · ${label}`;
+        if (type === 'X光') {
+          copySoapXrayOption(template, copyLabel);
+          return;
+        }
+        const chips = isSingle ? template : typeData;
+        const isSide = /^(Left|Right)$/i.test(label);
+        activate(template, isSide ? { ...chips, dx: template.dx } : chips);
+        copySoapTemplate(template, copyLabel);
+      });
+      container.appendChild(option);
+    });
+  }
+  if (sessionStorage.getItem('icd_auth') === '1') {
+    const prefetch = async () => {
+      const isCurrent = () => seq === soapRenderSeq && sessionStorage.getItem('icd_auth') === '1';
+      if (!isCurrent()) return;
+      await Promise.all([loadOpsData(), loadCertData(certSheet)]);
+      if (isCurrent()) {
+        loadSoapData(sheet === 'SOAP中正' ? 'SOAP門診' : 'SOAP中正');
+      }
+    };
+    if ('requestIdleCallback' in window) window.requestIdleCallback(prefetch, { timeout: 1500 });
+    else setTimeout(prefetch, 300);
+  }
 }
 
 // Render chips for selected type
@@ -1234,7 +1264,12 @@ function renderSoapPicker(typeData, isXrType = false) {
         chip.classList.add('soap-chip-used');
         setTimeout(() => chip.classList.remove('soap-chip-used'), 600);
         if (line === 'S') applyDxSide();
-      }, line === '__dx__' ? () => { const e = convertDxCode(chip.dataset.origText || item, soapSide); return e.includes(' / ') ? e : e.replace(/[（(][^）)]*[）)]\s*/g, '').trim(); } : item);
+      }, line === '__dx__' ? () => {
+        const code = convertDxCode(chip.dataset.origText || item, soapSide)
+          .replace(/(?:\[[^\]]*\]|［[^］]*］)\s*/g, '')
+          .trim();
+        return code.includes(' / ') ? code : code.replace(/[（(][^）)]*[）)]\s*/g, '').trim();
+      } : item);
       container.appendChild(chip);
     });
   });
@@ -1256,10 +1291,12 @@ soapTabBtns.forEach(btn => {
 // Editor buttons
 soapCopyBtn.addEventListener('click', () => {
   const text = soapTextarea.value;
-  navigator.clipboard.writeText(filterSoapText(text)).catch(() => {});
-  showToast('已複製 SOAP');
-  soapLastVal = text;
   const activeType = document.querySelector('.soap-type-chip.active')?.textContent || '';
+  navigator.clipboard.writeText(filterSoapText(text)).then(
+    () => showToast(`已複製 ${activeType || 'SOAP'}`),
+    () => showToast('複製失敗，可用還原找回內容')
+  );
+  soapLastVal = text;
   soapTextarea.value = soapDefaultText(activeType);
   document.querySelectorAll('#soap-chips-area .soap-chip').forEach(c => c.classList.remove('soap-chip-used'));
   soapRestoreBtn.disabled = false;
@@ -1724,18 +1761,6 @@ function renderPtItems(items) {
     });
   });
 })();
-
-// ─── Pre-fetch all sheet data on unlock ──────────────────────────────────────
-function prefetchAll() {
-  loadOpsData();
-  loadSoapData('SOAP中正');
-  loadSoapData('SOAP門診');
-  loadSheet('SOAP 選單', 'soap_menu', 0);
-  loadCertData('診斷書中正');
-  loadCertData('診斷書門診');
-  loadDiagData();
-  // notes loaded on demand
-}
 
 // ─── Refresh button ───────────────────────────────────────────────────────────
 document.getElementById('refresh-btn').addEventListener('click', () => {
