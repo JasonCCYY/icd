@@ -718,19 +718,23 @@ opsShowAllBtn.addEventListener('click', async () => {
 });
 
 // ─── SOAP page ────────────────────────────────────────────────────────────────
-function addChipEvents(chip, onSingleClick, copyText) {
+function addChipEvents(chip, onSingleClick, copyText, copy = text => navigator.clipboard.writeText(text)) {
   let timer = null;
   chip.addEventListener('click', () => {
     if (timer) return;
     timer = setTimeout(() => { timer = null; onSingleClick(); }, 220);
   });
-  chip.addEventListener('dblclick', e => {
+  chip.addEventListener('dblclick', async e => {
     e.stopPropagation();
     if (timer) { clearTimeout(timer); timer = null; }
     const text = typeof copyText === 'function' ? copyText() : copyText;
-    navigator.clipboard.writeText(text).catch(() => {});
-    const label = text.length > 14 ? text.slice(0, 14) + '…' : text;
-    showToast(`已複製：${label}`);
+    try {
+      if (await copy(text) === false) return;
+      const label = text.length > 14 ? text.slice(0, 14) + '…' : text;
+      showToast(`已複製：${label}`);
+    } catch {
+      showToast('複製失敗');
+    }
   });
 }
 
@@ -774,8 +778,65 @@ function isSideType() {
   return TRAUMA_SIDE_TYPES.test(t);
 }
 
+const SOAP_SIDE_CODE = /[（(\[［]\s*(左側?|右側?|雙側?|Left|Right|Lt|Rt|Bil|Both)\s*[）)\]］]\s*([A-Z]\d[A-Z0-9](?:\.?[A-Z0-9]{1,4})?)\b/gi;
+const SOAP_FILL_SLOT = /\{\{[^{}\r\n]+\}\}/g;
+
+function explicitSoapDxSides(text) {
+  return [...text.matchAll(SOAP_SIDE_CODE)].map(([, label, code]) => [
+    code.replace(/\./g, '').toUpperCase(),
+    /^(?:左側?|left|lt)$/i.test(label) ? 'Lt' : /^(?:右側?|right|rt)$/i.test(label) ? 'Rt' : 'Both',
+  ]);
+}
+
+function selectSoapFillSlot(from = 0) {
+  const slot = [...soapTextarea.value.matchAll(SOAP_FILL_SLOT)].find(match => match.index >= from);
+  if (!slot) return false;
+  soapTextarea.focus();
+  soapTextarea.setSelectionRange(slot.index, slot.index + slot[0].length);
+  return true;
+}
+
+soapTextarea.addEventListener('keydown', e => {
+  if (e.key === 'Tab' && !e.shiftKey && selectSoapFillSlot(soapTextarea.selectionEnd)) e.preventDefault();
+});
+
+function soapDxSideWarning(subject, diagnoses, sources) {
+  const left = /\b(?:Lt|Left)\b|左側/i.test(subject);
+  const right = /\b(?:Rt|Right)\b|右側/i.test(subject);
+  if (left === right || /\b(?:Both|Bil|Bilateral)\b/i.test(subject)) return '';
+  const wanted = left ? 'Lt' : 'Rt';
+  const diagnosisCodes = diagnoses.replace(/[（(\[［][^）)\]］]*[）)\]］]/g, '');
+  const selected = new Set((diagnosisCodes.match(/\b[A-Z]\d[A-Z0-9](?:\.?[A-Z0-9]{1,4})?\b/gi) || [])
+    .map(code => code.replace(/\./g, '').toUpperCase()));
+  const sides = new Map();
+  for (const [code, side] of explicitSoapDxSides([diagnoses, ...sources].join('\n'))) {
+    if (!sides.has(code)) sides.set(code, new Set());
+    sides.get(code).add(side);
+  }
+  const mismatches = [...selected].filter(code => {
+    const marked = sides.get(code);
+    return marked?.size === 1 && !marked.has(wanted) && !marked.has('Both');
+  });
+  if (!mismatches.length) return '';
+  return `主訴為${left ? '左' : '右'}側，診斷碼 ${mismatches.join('、')} 標記為${left ? '右' : '左'}側。仍要複製嗎？`;
+}
+
+async function copyCheckedSoap(text, subject, diagnoses = '', extraSources = []) {
+  if (text.match(SOAP_FILL_SLOT)) {
+    selectSoapFillSlot();
+    showToast('請先完成 SOAP 填空');
+    return false;
+  }
+  const sources = [...document.querySelectorAll('#soap-dx-chips .soap-chip')]
+    .map(chip => chip.dataset.origText || '');
+  const warning = soapDxSideWarning(subject, diagnoses, [...sources, ...extraSources]);
+  if (warning && !(await appConfirm(warning))) return false;
+  await navigator.clipboard.writeText(text);
+  return true;
+}
+
 function convertDxCode(text, side) {
-  if (!side || !isSideType()) return text;
+  if (!side || !isSideType() || explicitSoapDxSides(text).length) return text;
   // Match ICD codes ending in 1XA, 2XA, 1A, 2A, or plain 1, 2
   if (side === 'Rt') return text.replace(/([A-Z]\d+)2(XA|A|\b)/g, '$11$2');
   if (side === 'Lt') return text.replace(/([A-Z]\d+)1(XA|A|\b)/g, '$12$2');
@@ -803,8 +864,13 @@ function applyDxSide(forceSide) {
     chip.textContent = soapDxChipLabel(convertDxCode(orig, side));
   });
   // Update dx lines already in textarea
+  const explicitCodes = new Set([...document.querySelectorAll('#soap-dx-chips .soap-chip')]
+    .flatMap(chip => explicitSoapDxSides(chip.dataset.origText || '').map(([code]) => code)));
   const tv = soapTextarea.value;
-  soapTextarea.value = tv.replace(/^([A-Z]\d+[12].*)$/gm, line => convertDxCode(line, side));
+  soapTextarea.value = tv.replace(/^([A-Z]\d+[12].*)$/gm, line => {
+    const code = line.split(/\s/)[0].replace(/\./g, '');
+    return explicitCodes.has(code) ? line : convertDxCode(line, side);
+  });
 }
 
 // helpers
@@ -862,6 +928,15 @@ function buildSoapText(lines) {
     ? `${todayStr()} ${lines.S || ''}`
     : `CC: ${lines.S || ''}`;
   return normalizeSoapWordSpacing(`${sLine}\nPE: ${lines.PE||''}\n${soapXrLabel}: ${lines.XR||''}\nP: ${lines.P||''}`);
+}
+
+function updateSoapSubject(lines) {
+  const pattern = soapIs中正() ? /^\d{7}[^\r\n]*/ : /^(?:CC|S):[^\r\n]*/m;
+  const rebuilt = buildSoapText(lines);
+  const current = soapTextarea.value;
+  soapTextarea.value = pattern.test(current)
+    ? current.replace(pattern, () => rebuilt.split('\n', 1)[0])
+    : rebuilt;
 }
 
 function soapDefaultText(type) {
@@ -1061,8 +1136,8 @@ function copySoapTemplate(template, label) {
   let text = buildSoapText(lines);
   if (template.dx?.[0]) text += `\n${template.dx[0]}`;
   soapTextarea.value = text;
-  navigator.clipboard.writeText(filterSoapText(text)).then(
-    () => showToast(`已複製 ${label}`),
+  copyCheckedSoap(filterSoapText(text), lines.S, template.dx?.[0]).then(
+    copied => { if (copied) showToast(`已複製 ${label}`); },
     () => showToast('複製失敗，可從文字框手動複製')
   );
   soapLastVal = text;
@@ -1231,7 +1306,7 @@ function renderSoapPicker(typeData, isXrType = false) {
           } else {
             lines.S = s ? `${item} ${s}` : item;
           }
-          soapTextarea.value = buildSoapText(lines);
+          updateSoapSubject(lines);
         } else if (line === 'S') {
           const lines = soapLines();
           const BODY_PARTS = new Set(['hip','knee','shoulder','elbow','wrist','ankle','foot','hand','chest','finger','thumb','toe','back','neck','spine','arm','leg','thigh','calf','heel']);
@@ -1242,7 +1317,11 @@ function renderSoapPicker(typeData, isXrType = false) {
           const isTraumaTime = /^Trauma$/i.test(activeTypeName) &&
             /^(?:today|(?:\d+\s+)?(?:days?|wks?|months?)\s+ago)$/i.test(item.trim());
           if (isTraumaTime) {
-            lines.S = [lines.S, item.trim()].filter(Boolean).join(' ');
+            const time = item.trim();
+            const unit = time.match(/^(days?|wks?|months?)\s+ago$/i)?.[1].toLowerCase();
+            const slot = unit?.startsWith('day') ? '天數' : unit?.startsWith('wk') ? '週數' : unit ? '月數' : '';
+            const subject = lines.S.replace(/(?:^|\s+)(?:today|(?:(?:\d+|\{\{(?:天數|週數|月數)\}\})\s+)?(?:days?|wks?|months?)\s+ago)$/i, '');
+            lines.S = [subject, slot ? `{{${slot}}} ${time}` : time].filter(Boolean).join(' ');
           } else if (/^(Lt|Rt|Both)\b/i.test(item) && /^(shoulder|hip)$/i.test(activeTypeName)) {
             // Shoulder/Hip only: Lt/Rt sentence chip replaces entire S line
             lines.S = item;
@@ -1253,7 +1332,8 @@ function renderSoapPicker(typeData, isXrType = false) {
           } else {
             lines.S = lines.S ? lines.S + ' ' + item : item;
           }
-          soapTextarea.value = buildSoapText(lines);
+          updateSoapSubject(lines);
+          if (isTraumaTime) selectSoapFillSlot();
         } else if (line === 'XR') {
           const xrText = item.startsWith('A: ') ? item.slice(3) : item;
           if (isXrType) {
@@ -1273,7 +1353,9 @@ function renderSoapPicker(typeData, isXrType = false) {
           .replace(/(?:\[[^\]]*\]|［[^］]*］)\s*/g, '')
           .trim();
         return code.includes(' / ') ? code : code.replace(/[（(][^）)]*[）)]\s*/g, '').trim();
-      } : item);
+      } : item, line === '__dx__'
+        ? text => copyCheckedSoap(text, soapLines().S, text, [item])
+        : undefined);
       container.appendChild(chip);
     });
   });
@@ -1293,13 +1375,18 @@ soapTabBtns.forEach(btn => {
 });
 
 // Editor buttons
-soapCopyBtn.addEventListener('click', () => {
+soapCopyBtn.addEventListener('click', async () => {
   const text = soapTextarea.value;
   const activeType = document.querySelector('.soap-type-chip.active')?.textContent || '';
-  navigator.clipboard.writeText(filterSoapText(text)).then(
-    () => showToast(`已複製 ${activeType || 'SOAP'}`),
-    () => showToast('複製失敗，可用還原找回內容')
-  );
+  const diagnoses = text.split('\n').slice(1).filter(line => !/^(?:CC|S|PE|XR|A|P)\s*:/i.test(line)).join('\n');
+  try {
+    if (!(await copyCheckedSoap(filterSoapText(text), soapLines().S, diagnoses))) return;
+    showToast(`已複製 ${activeType || 'SOAP'}`);
+  } catch {
+    showToast('複製失敗，可從文字框手動複製');
+    return;
+  }
+  if (soapTextarea.value !== text) return;
   soapLastVal = text;
   soapTextarea.value = soapDefaultText(activeType);
   document.querySelectorAll('#soap-chips-area .soap-chip').forEach(c => c.classList.remove('soap-chip-used'));
