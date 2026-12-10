@@ -1239,7 +1239,11 @@ function renderSoapPicker(typeData, isXrType = false) {
           const hasLtRt = /\b(Lt|Rt|Both)\b/.test(lines.S);
           const hasAfter = /\bafter\b/.test(lines.S);
           const activeTypeName = document.querySelector('.soap-type-chip.active')?.textContent || '';
-          if (/^(Lt|Rt|Both)\b/i.test(item) && /^(shoulder|hip)$/i.test(activeTypeName)) {
+          const isTraumaTime = /^Trauma$/i.test(activeTypeName) &&
+            /^(?:today|(?:\d+\s+)?(?:days?|wks?|months?)\s+ago)$/i.test(item.trim());
+          if (isTraumaTime) {
+            lines.S = [lines.S, item.trim()].filter(Boolean).join(' ');
+          } else if (/^(Lt|Rt|Both)\b/i.test(item) && /^(shoulder|hip)$/i.test(activeTypeName)) {
             // Shoulder/Hip only: Lt/Rt sentence chip replaces entire S line
             lines.S = item;
           } else if (isBodyPart && hasLtRt) {
