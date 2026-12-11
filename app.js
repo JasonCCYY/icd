@@ -1878,7 +1878,8 @@ function renderPtItems(items) {
 })();
 
 // ─── Refresh button ───────────────────────────────────────────────────────────
-document.getElementById('refresh-btn').addEventListener('click', () => {
+document.getElementById('refresh-btn').addEventListener('click', async () => {
+  if (!(await appConfirm('重新讀取試算表資料，並載入目前已發布的 App 版本？'))) return;
   ['ops','soap_SOAP中正','soap_SOAP門診','soap_menu','cert_診斷書中正','cert_診斷書門診','notes','pt','diag_sheet'].forEach(k => {
     try { localStorage.removeItem(k); } catch(e) {}
   });
