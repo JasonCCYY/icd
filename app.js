@@ -1174,6 +1174,13 @@ async function renderSoapTypes(sheet) {
   const lite = sessionStorage.getItem('icd_mode') === 'lite';
   const typeButtons = [];
   Object.keys(data).forEach((type, index) => {
+    if (/^---(?::\d+)?$/.test(type)) {
+      const breakRow = document.createElement('div');
+      breakRow.className = 'chip-row-break';
+      breakRow.setAttribute('aria-hidden', 'true');
+      soapTypeBtns.appendChild(breakRow);
+      return;
+    }
     if (lite && type === '針劑') return;
     const btn = document.createElement('button');
     btn.className = 'soap-type-chip';
