@@ -1878,8 +1878,7 @@ function renderPtItems(items) {
 })();
 
 // ─── Refresh button ───────────────────────────────────────────────────────────
-document.getElementById('refresh-btn').addEventListener('click', async () => {
-  if (!(await appConfirm('重新讀取試算表資料，並載入目前已發布的 App 版本？'))) return;
+document.getElementById('refresh-btn').addEventListener('click', () => {
   ['ops','soap_SOAP中正','soap_SOAP門診','soap_menu','cert_診斷書中正','cert_診斷書門診','notes','pt','diag_sheet'].forEach(k => {
     try { localStorage.removeItem(k); } catch(e) {}
   });
@@ -1889,6 +1888,7 @@ document.getElementById('refresh-btn').addEventListener('click', async () => {
 
 // Default to SOAP page on load
 document.querySelector('.tab[data-page="soap"]').click();
+if (FORCE_FRESH) showToast('已重新載入 App，正在重新讀取試算表資料');
 
 // ─── Service worker ───────────────────────────────────────────────────────────
 if ('serviceWorker' in navigator) {
