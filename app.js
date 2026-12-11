@@ -1318,10 +1318,8 @@ function renderSoapPicker(typeData, isXrType = false) {
             /^(?:today|(?:\d+\s+)?(?:days?|wks?|months?)\s+ago)$/i.test(item.trim());
           if (isTraumaTime) {
             const time = item.trim();
-            const unit = time.match(/^(days?|wks?|months?)\s+ago$/i)?.[1].toLowerCase();
-            const slot = unit?.startsWith('day') ? '天數' : unit?.startsWith('wk') ? '週數' : unit ? '月數' : '';
             const subject = lines.S.replace(/(?:^|\s+)(?:today|(?:(?:\d+|\{\{(?:天數|週數|月數)\}\})\s+)?(?:days?|wks?|months?)\s+ago)$/i, '');
-            lines.S = [subject, slot ? `{{${slot}}} ${time}` : time].filter(Boolean).join(' ');
+            lines.S = [subject, time].filter(Boolean).join(' ');
           } else if (/^(Lt|Rt|Both)\b/i.test(item) && /^(shoulder|hip)$/i.test(activeTypeName)) {
             // Shoulder/Hip only: Lt/Rt sentence chip replaces entire S line
             lines.S = item;
@@ -1375,6 +1373,25 @@ soapTabBtns.forEach(btn => {
 });
 
 // Editor buttons
+document.getElementById('soap-duration-digit').addEventListener('change', e => {
+  const select = e.currentTarget;
+  const digit = select.value;
+  select.value = '';
+  if (!/^\d$/.test(digit)) return;
+  const lines = soapLines();
+  const duration = /(^|[\s(（])(?:(\d+|\{\{(?:天數|週數|月數)\}\})\s+)?(days?|wks?|weeks?|months?)\b/gi;
+  const match = [...lines.S.matchAll(duration)].pop();
+  if (!match) {
+    showToast('主訴需先有 days、wks 或 months');
+    return;
+  }
+  const [original, prefix, number, unit] = match;
+  const digits = /^\d+$/.test(number || '') ? number : '';
+  lines.S = lines.S.slice(0, match.index) + `${prefix}${digits}${digit} ${unit}` +
+    lines.S.slice(match.index + original.length);
+  updateSoapSubject(lines);
+});
+
 soapCopyBtn.addEventListener('click', async () => {
   const text = soapTextarea.value;
   const activeType = document.querySelector('.soap-type-chip.active')?.textContent || '';

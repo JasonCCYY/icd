@@ -654,12 +654,12 @@ body {
 #soap-textarea:focus { border-color: var(--primary); }
 
 #soap-editor-btns {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 1fr) minmax(0, 3fr);
   gap: 8px;
   margin-top: 8px;
 }
 #soap-copy-btn {
-  flex: 2;
   padding: 11px;
   background: var(--primary);
   color: #fff;
@@ -671,8 +671,8 @@ body {
   font-family: inherit;
 }
 #soap-copy-btn:active { background: var(--primary-dark); }
+#soap-duration-digit,
 #soap-restore-btn {
-  flex: 1;
   padding: 11px;
   background: var(--card);
   border: 1.5px solid var(--border);
@@ -682,6 +682,14 @@ body {
   cursor: pointer;
   font-family: inherit;
   color: var(--text);
+}
+#soap-duration-digit {
+  appearance: none;
+  min-width: 0;
+  padding-inline: 0;
+  font-size: 0.75rem;
+  text-align: center;
+  text-align-last: center;
 }
 #soap-restore-btn:disabled { opacity: 0.4; cursor: default; }
 
