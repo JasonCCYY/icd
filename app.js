@@ -1888,7 +1888,23 @@ document.getElementById('refresh-btn').addEventListener('click', () => {
 
 // Default to SOAP page on load
 document.querySelector('.tab[data-page="soap"]').click();
-if (FORCE_FRESH) showToast('已重新載入 App，正在重新讀取試算表資料');
+async function checkAppVersion() {
+  if (document.getElementById('app').hidden) return;
+  try {
+    const response = await fetch('version.json', { cache: 'no-cache' });
+    if (!response.ok) return;
+    const { revision } = await response.json();
+    if (typeof revision !== 'string' || !/^[a-f0-9]{40}$/i.test(revision)) return;
+    const key = 'icd_app_revision';
+    const previous = localStorage.getItem(key);
+    localStorage.setItem(key, revision);
+    if (previous && previous !== revision) showToast(`已更新 App 版本（${revision.slice(0, 7)}）`);
+  } catch {
+    // Version notices are optional when offline or storage is unavailable.
+  }
+}
+
+window.addEventListener('load', checkAppVersion);
 
 // ─── Service worker ───────────────────────────────────────────────────────────
 if ('serviceWorker' in navigator) {
